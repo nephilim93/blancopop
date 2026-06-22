@@ -3,7 +3,9 @@ import { getPayload } from 'payload'
 import config from '@payload-config'
 import { CATEGORIES, Nav, SiteHeader, SiteFooter, imgUrl, catLabel } from './_shared'
 
-export const dynamic = 'force-dynamic'
+// ISR: render once, serve from CloudFront cache, refresh hourly. Frozen archive
+// content → near-zero Lambda/Aurora hits. Edits in /admin show within the hour.
+export const revalidate = 3600
 
 export default async function HomePage() {
   const payload = await getPayload({ config })

@@ -4,7 +4,7 @@ import { getPayload } from 'payload'
 import config from '@payload-config'
 import { CATEGORIES, SiteHeader, SiteFooter, imgUrl, catLabel } from '../../_shared'
 
-export const dynamic = 'force-dynamic'
+export const revalidate = 3600 // ISR — static cache, hourly refresh
 
 export default async function CategoryPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params
