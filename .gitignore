@@ -1,0 +1,32 @@
+# ── External tool repos (their own git repos — not part of this project) ──
+/ponytail/
+/graphify/
+/graphify-out/
+
+# ── Dependencies / packages ──
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+
+# ── Build output / caches ──
+.next/
+.scrapy/
+*.tsbuildinfo
+
+# ── Secrets ──
+.env
+.env.local
+.env.*.local
+
+# ── Generated data (regenerable from scraper/output + import scripts) ──
+cms/blancopop.db
+cms/blancopop.db-*
+
+# ── Local editor / OS ──
+.DS_Store
+/.claude/skills/
+
+# Keep the recovered scrape (irreplaceable) and media, but drop the bulky
+# legacy array dump — blancopop.jsonl is the canonical source.
+scraper/output/blancopop.json

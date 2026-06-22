@@ -1,0 +1,9 @@
+[project]
+name = "blancopop-scraper"
+version = "0.1.0"
+requires-python = ">=3.11,<3.14"
+dependencies = [
+    "scrapy>=2.12",
+    "requests>=2.32",
+]
+

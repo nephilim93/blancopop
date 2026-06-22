@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "ponytail": {
+      "command": "node",
+      "args": ["/home/nephilim93/web/blancopop/ponytail/ponytail-mcp/index.js"]
+    },
+    "graphify": {
+      "command": "/home/nephilim93/web/blancopop/graphify/.venv/bin/graphify-mcp",
+      "args": ["/home/nephilim93/web/blancopop/graphify-out/graph.json"]
+    }
+  }
+}
