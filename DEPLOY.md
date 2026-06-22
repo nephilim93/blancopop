@@ -1,117 +1,79 @@
-# Deploying blancopop to AWS
+# Deploying blancopop — serverless on AWS
 
-This app is **Payload v3 + Next.js 15** with a **SQLite** database and media
-files on local disk. That means: one instance with persistent storage. Don't
-use Lambda/serverless — the filesystem is ephemeral there and SQLite + uploads
-need a real disk. A single **EC2** (or **Lightsail**, simpler/cheaper) instance
-is the right fit.
-
-Requirements: Node 20+, ~2 GB RAM (1 GB works for low traffic), ~2 GB disk.
+Fully serverless: **AWS Amplify Hosting** (Next.js SSR on Lambda + CloudFront),
+**Aurora PostgreSQL** for data, **S3** for media. The app picks Postgres + S3
+automatically when the env vars are set (SQLite + local disk otherwise), so the
+same codebase runs locally and serverless with no branches.
 
 ---
 
-## 1. Provision the instance
-- Launch **EC2 Ubuntu 22.04** (t3.small) or a **Lightsail** $5–10 plan.
-- Security group / firewall: open **22** (SSH), **80** (HTTP), **443** (HTTPS).
-- SSH in: `ssh ubuntu@<server-ip>`
+## 1. One-time AWS setup
 
-## 2. Install Node + tooling
+**S3 bucket** for media:
 ```bash
-curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
-sudo apt-get install -y nodejs git nginx
-sudo npm install -g pm2          # keeps the app running + restarts on reboot
+aws s3 mb s3://blancopop-media
+# allow public read of objects (the site serves images directly), or front with CloudFront
 ```
 
-## 3. Get the code
-```bash
-git clone git@github.com:nephilim93/blancopop.git
-cd blancopop/cms
-npm install
+**Aurora PostgreSQL** — you already have the cluster. Create a database:
+```sql
+CREATE DATABASE blancopop;
 ```
-(The recovered **media images are in the repo**, so they arrive with the clone.)
+Make sure the cluster is reachable from Amplify's compute (same VPC, or a
+public endpoint with a security group that allows it). Note the connection
+string: `postgres://USER:PASSWORD@HOST:5432/blancopop`.
 
-## 4. Create the env file
+## 2. Connect Amplify to the repo
+- Amplify console → **New app → Host web app** → GitHub → pick `nephilim93/blancopop`.
+- Amplify auto-detects [`amplify.yml`](amplify.yml) (appRoot `cms`, build = `next build`).
+- It provisions Lambda SSR + CloudFront automatically.
+
+## 3. Set environment variables (Amplify → App settings → Environment)
+| Key | Value |
+|-----|-------|
+| `PAYLOAD_SECRET` | a long random string (`openssl rand -hex 32`) |
+| `DATABASE_URI` | `postgres://USER:PASSWORD@HOST:5432/blancopop` |
+| `S3_BUCKET` | `blancopop-media` |
+| `S3_REGION` | e.g. `us-east-1` |
+
+Give the Amplify compute role **S3 read/write** on the bucket (then no keys are
+needed in env). For local testing against S3 you can instead set
+`S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY`.
+
+## 4. First deploy
+Push to `main` (or click **Run build**). On first boot Payload **creates the
+Postgres schema automatically** in Aurora. When the build is green, open
+`https://<app>.amplifyapp.com/admin` and **create the first admin user**.
+
+## 5. Load the content into Aurora + S3
+The data isn't in git (DB is regenerable). Migrate it from the exported
+snapshot, uploading the recovered images from the repo's `media/` folder
+straight to S3 — no proxy, no Wayback re-fetch. From a machine with the repo:
+
 ```bash
-cp .env.example .env
-nano .env
+cd scraper
+PAYLOAD_API=https://<app>.amplifyapp.com/api \
+PAYLOAD_EMAIL=admin@blancopop.com PAYLOAD_PASSWORD=<your-admin-pw> \
+python3 migrate_serverless.py
 ```
-Set a strong `PAYLOAD_SECRET` (e.g. `openssl rand -hex 32`). Leave
-`DATABASE_URL=file:./blancopop.db`. The `PROXY_*` vars are only needed if you
-re-run the scraper — not for serving the site, so they can stay as placeholders.
+This seeds the 8 categories, uploads ~2,267 images to S3, then creates all
+575 posts + pages + galleries with their categories and images wired.
+(`migration_data.json`, committed in the repo, is the content snapshot.)
 
-## 5. Get the database
-The SQLite DB is **not** in git (it's regenerable). Two options:
-
-**A — copy the working DB up (fastest).** From *this* machine:
-```bash
-scp /home/nephilim93/web/blancopop/cms/blancopop.db ubuntu@<server-ip>:~/blancopop/cms/blancopop.db
-```
-
-**B — rebuild it on the server from the committed scrape:**
-```bash
-# create schema + admin user
-npm run build && npm start &     # first boot creates blancopop.db
-# open http://<server-ip>:3000/admin once to create the first admin user, then:
-cd ../scraper && python3 import_text.py && python3 assign_categories.py
-```
-Use **A** unless you want a fresh import. Media records already point at the
-files in `media/`, so A "just works".
-
-## 6. Build + run
-```bash
-cd ~/blancopop/cms
-npm run build
-pm2 start "npm run start" --name blancopop
-pm2 save && pm2 startup     # run the command it prints, so it survives reboot
-```
-App now listens on `http://<server-ip>:3000`.
-
-## 7. Put nginx in front (port 80 → 3000)
-```bash
-sudo tee /etc/nginx/sites-available/blancopop >/dev/null <<'NGINX'
-server {
-  listen 80;
-  server_name blancopop.com www.blancopop.com;   # or the server IP
-  client_max_body_size 25M;                       # media uploads
-  location / {
-    proxy_pass http://127.0.0.1:3000;
-    proxy_set_header Host $host;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto $scheme;
-  }
-}
-NGINX
-sudo ln -s /etc/nginx/sites-available/blancopop /etc/nginx/sites-enabled/
-sudo nginx -t && sudo systemctl reload nginx
-```
-
-## 8. Domain + HTTPS
-- Point the domain's **A record** at the server IP.
-- Free TLS:
-```bash
-sudo snap install --classic certbot
-sudo certbot --nginx -d blancopop.com -d www.blancopop.com
-```
+## 6. Domain + HTTPS
+Amplify → **Domain management** → add `blancopop.com`. Amplify issues the TLS
+cert and wires CloudFront. Done.
 
 ## Updating later
-```bash
-cd ~/blancopop && git pull
-cd cms && npm install && npm run build && pm2 restart blancopop
-```
+Push to `main` → Amplify rebuilds and redeploys automatically.
 
 ---
 
-## Backups (do this)
-The whole site is two things: `cms/blancopop.db` and `media/`. Back them up:
-```bash
-# nightly cron, for example
-tar czf ~/blancopop-backup-$(date +%F).tgz ~/blancopop/cms/blancopop.db ~/blancopop/media
-# then copy to S3:  aws s3 cp ~/blancopop-backup-*.tgz s3://your-bucket/
-```
-
-## When to outgrow this (not now)
-SQLite + local disk is fine for this content site on one box. Only if you need
-multiple app servers or zero-downtime scaling:
-- Move the DB to **Postgres/RDS** (Payload supports it — swap the db adapter).
-- Move media to **S3** (`@payloadcms/storage-s3`).
-Until then, the single instance is simpler and cheaper.
+## Notes
+- **No servers to manage** — Lambda scales to zero, Aurora is your existing
+  cluster, S3 holds media. This is the serverless shape you asked for.
+- **Schema migrations**: Payload pushes schema changes on deploy in dev mode.
+  For controlled prod migrations, run `npm run payload migrate` against Aurora
+  (see Payload docs) — only needed when you change collection fields.
+- **Local dev still works unchanged**: with no `DATABASE_URI`/`S3_BUCKET`, it
+  uses SQLite + `./media`, exactly as before.
